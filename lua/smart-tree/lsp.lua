@@ -63,16 +63,18 @@ local function get_references_at(client, bufnr, pos, current_filepath, callback)
   end, bufnr)
 end
 
-function M.get_upstream_references(bufnr, timeout_ms, callback)
-  local client = get_lsp_client(bufnr)
-  if not client then
-    callback(nil)
-    return
+local function find_barrel_index(filepath)
+  local dir = vim.fn.fnamemodify(filepath, ":h")
+  for _, ext in ipairs({ ".ts", ".tsx" }) do
+    local index_path = dir .. "/index" .. ext
+    if vim.fn.filereadable(index_path) == 1 then
+      return index_path
+    end
   end
+  return nil
+end
 
-  local current_filepath = vim.api.nvim_buf_get_name(bufnr)
-  local exports = util.find_export_positions(bufnr)
-
+local function collect_refs(client, bufnr, exports, current_filepath, timeout_ms, callback)
   if #exports == 0 then
     callback({})
     return
@@ -108,6 +110,39 @@ function M.get_upstream_references(bufnr, timeout_ms, callback)
       end
     end)
   end
+end
+
+function M.get_upstream_references(bufnr, timeout_ms, callback)
+  local client = get_lsp_client(bufnr)
+  if not client then
+    callback(nil)
+    return
+  end
+
+  local current_filepath = vim.api.nvim_buf_get_name(bufnr)
+  local exports = util.find_export_positions(bufnr)
+
+  if #exports == 0 then
+    callback({})
+    return
+  end
+
+  collect_refs(client, bufnr, exports, current_filepath, timeout_ms, function(refs)
+    if refs and #refs > 0 then
+      callback(refs)
+      return
+    end
+
+    if not find_barrel_index(current_filepath) then
+      callback(refs or {})
+      return
+    end
+
+    local grep = require("smart-tree.grep")
+    grep.get_upstream_references(bufnr, timeout_ms, function(grep_refs)
+      callback(grep_refs or {})
+    end)
+  end)
 end
 
 return M
